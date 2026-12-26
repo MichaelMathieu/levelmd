@@ -22,6 +22,7 @@ Read `README.md` first. This repository is **public**: nothing private in it, no
 - Claude Code's panel in VS Code (2.1.358, read in its code) opens a link to a file of the open folder with `vscode.open`, which respects this extension. With a line number, or outside that folder, it opens the plain text editor.
 - Playwright drives the app through its debugging port (`connect_over_cdp`). Asking it to quit that way never answers: use a signal. In VS Code its pages forbid `eval`: poll with `evaluate`, not `wait_for_function`.
 - macOS registers an app as soon as it runs, and opened `.md` files with the copy in `build/`: the checks take it off its list, and `install` moves it away rather than copying it.
+- VS Code's web server starts programs that stay when it is stopped: `check/vscode.py` stops the whole group. It keeps 600 MB in `build/vscode`, which can be deleted.
 - `app/icon.icns` is drawn from `app/icon.svg` (pictures of 16 to 1024 pixels, then `iconutil`).
 
 ## Next

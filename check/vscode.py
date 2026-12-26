@@ -5,6 +5,7 @@ Not covered: what only the desktop one does, as copying and pasting.
 """
 
 import json
+import os
 import pathlib
 import signal
 import subprocess
@@ -40,12 +41,12 @@ class Web:
         HOME.mkdir(parents=True, exist_ok=True)
         self.env = {"HOME": str(HOME), "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"}
         self.log = (tmp / "log").open("w+")
-        self.server = subprocess.Popen([TUNNEL, "serve-web", "--port", "8151", "--without-connection-token", "--accept-server-license-terms", "--disable-telemetry", "--server-data-dir", HOME / "data"], env=self.env, stdout=self.log, stderr=self.log)
+        self.server = subprocess.Popen([TUNNEL, "serve-web", "--port", "8151", "--without-connection-token", "--accept-server-license-terms", "--disable-telemetry", "--server-data-dir", tmp / "data"], env=self.env, stdout=self.log, stderr=self.log, start_new_session=True)
         self.browser = play.chromium.launch_persistent_context(tmp / "profile", channel="chrome", headless=True, viewport={"width": 1500, "height": 950}, color_scheme="dark")
         self.page: Page = self.browser.new_page()
         self.until(self.answers, "the server", 100)
         code = next(HOME.glob(".vscode/cli/serve-web/*/bin/code-server"))
-        subprocess.run([code, "--server-data-dir", HOME / "data", "--accept-server-license-terms", "--force", "--install-extension", ROOT / "build/levelmd.vsix", "--install-extension", tmp / "like-claude.vsix"], env=self.env, check=True, capture_output=True)
+        subprocess.run([code, "--server-data-dir", tmp / "data", "--accept-server-license-terms", "--force", "--install-extension", ROOT / "build/levelmd.vsix", "--install-extension", tmp / "like-claude.vsix"], env=self.env, check=True, capture_output=True)
 
     def answers(self) -> bool:
         try:
@@ -166,8 +167,7 @@ def main() -> None:
             raise SystemExit(1) from None
         finally:
             if it:
-                it.server.terminate()
-                it.server.wait(15)
+                os.killpg(it.server.pid, signal.SIGKILL)  # with the programs it started, which would stay
 
 
 main()
