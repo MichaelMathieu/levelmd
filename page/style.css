@@ -2,19 +2,17 @@
   --dim: light-dark(#5f6876, #8b94a3); --link: light-dark(#1f5fc4, #8ab8ff); --on: light-dark(#cfe0fb, #35507a); --look: light-dark(#8f5f00, #e8b339); }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
-body { margin: 0; height: 100vh; display: grid; grid-template-rows: auto minmax(0, 1fr); background: var(--bg); color: var(--text); font: 14.5px/1.6 system-ui, sans-serif; }
+body.vscode-dark, body.vscode-high-contrast { color-scheme: dark; } /* VS Code's own theme, which may not be the system's */
+body.vscode-light, body.vscode-high-contrast-light { color-scheme: light; }
+body { margin: 0; padding: 0; height: 100vh; display: grid; grid-template-rows: auto minmax(0, 1fr); background: var(--bg); color: var(--text); font: 14.5px/1.6 system-ui, sans-serif; }
 a { color: var(--link); }
 button { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 5px; padding: 1px 9px; cursor: pointer; }
 header { display: flex; gap: 14px; align-items: center; padding: 6px 16px; border-bottom: 1px solid var(--line); background: var(--box); font-size: 13px; }
-#home { color: var(--dim); text-decoration: none; }
 #saved { color: var(--dim); }
 #clash { color: var(--look); }
 
-#start { overflow-y: auto; width: 100%; max-width: 640px; margin: 0 auto; padding: 40px 20px; }
-#start button { padding: 5px 14px; }
-#start li button { padding: 0 8px; margin-left: 10px; font-size: 12px; }
-#start code { background: var(--box); padding: 1px 4px; border-radius: 4px; overflow-wrap: anywhere; }
-#start .wrong { color: var(--look); }
+#seek { margin-left: auto; display: flex; gap: 8px; align-items: center; color: var(--dim); }
+#find { font: inherit; width: 220px; padding: 1px 7px; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 5px; }
 
 #both { overflow-y: auto; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; }
 #source { border-right: 1px solid var(--line); min-height: 100%; padding-top: 12px; }

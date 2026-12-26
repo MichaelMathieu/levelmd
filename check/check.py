@@ -1,20 +1,21 @@
-"""levelmd, driven in a headless Chrome on made-up files:  pixi run check [FOLDER for pictures of it]
+"""levelmd's app as it is built, driven on made-up files, with nothing on the screen:  pixi run check [FOLDER for a picture of it]
 
-The files are in the browser's own private file system, which gives the same handles as a folder of the disk.
-Not covered, as no script can answer them: the browser's real folder window and its permission question.
+Its parts run at the same time, each with an app of its own. Not covered, as they show on the screen: the menu, the windows that ask for a file.
 """
 
-import functools
-import http.server
+import concurrent.futures
+import os
 import pathlib
+import signal
+import subprocess
 import sys
 import tempfile
-import threading
 import time
 
-from playwright.sync_api import Error, sync_playwright
+from playwright.sync_api import Error, Page, sync_playwright
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
+APP = ROOT / "build/levelmd.app/Contents/MacOS/levelmd"
 SAMPLE = """# A made-up page
 
 A paragraph long enough to wrap on both sides, so that the two of them do not have the same height by chance: one is in a narrow fixed font, the other is not.
@@ -36,7 +37,7 @@ A paragraph long enough to wrap on both sides, so that the two of them do not ha
 
 ## Part two
 
-See [the other](other.md), [the web](https://example.com) and [a trap](javascript:alert(1)).
+See [the other](other.md#part), [the web](https://example.com) and [a trap](javascript:alert(1)). ![not there](none.png) ![web](https://example.com/x.png)
 
 ```js
 const a = 1;
@@ -45,17 +46,11 @@ const a = 1;
 The end.
 """
 SQUARE = '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="90"><rect width="120" height="90" fill="teal"/></svg>'
-HELPERS = """globalThis.disk = {
-  async file(path, create) { let at = await navigator.storage.getDirectory(); const parts = ('demo/' + path).split('/'), name = parts.pop(); for (const p of parts) at = await at.getDirectoryHandle(p, { create }); return at.getFileHandle(name, { create }); },
-  async put(path, text) { const out = await (await this.file(path, true)).createWritable(); await out.write(text); await out.close(); },
-  async get(path) { return new TextDecoder('utf-8', { ignoreBOM: true }).decode(await (await (await this.file(path)).getFile()).arrayBuffer()); },
-};
-globalThis.showDirectoryPicker = async () => (await navigator.storage.getDirectory()).getDirectoryHandle('demo');"""
+FORGET = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
 # How far apart the text of each paragraph, item or row and its place on the page are, in pixels of height.
 LEVEL = """() => Math.max(...debug.pairs.map(({ line, element }) => { const cell = element.tagName === 'TR' ? element.children[0] : element, pad = parseFloat(getComputedStyle(cell).paddingTop) - (cell === element ? 0 : 5);
   const own = element.className === 'block' ? parseFloat(getComputedStyle(element.firstElementChild ?? element).marginTop) : 0;
   return Math.abs(document.querySelectorAll('#source pre.CodeMirror-line')[line].getBoundingClientRect().top - element.getBoundingClientRect().top - own - pad); }))"""
-
 # One edit at random, the same for the same seed: words, new blocks, lines taken out or moved, undo, a narrower window.
 FUZZ = """async (seed) => { let n = seed * 7919 + 13; const any = (most) => { n = (n * 1103515245 + 12345) % 2147483648; return Math.floor(n / 65536) % most; }, t = debug.text;
   const at = () => { const line = any(t.lineCount()); return { line, ch: any(t.getLine(line).length + 1) }; }, whole = (line) => ({ line, ch: 0 }), a = any(t.lineCount()), b = Math.min(t.lineCount() - 1, a + any(6));
@@ -64,154 +59,244 @@ FUZZ = """async (seed) => { let n = seed * 7919 + 13; const any = (most) => { n 
    () => t.undo(), () => { document.body.style.width = 900 + any(600) + 'px'; }][[0, 0, 0, 1, 2, 3, 4][any(7)]]();
   for (let i = 0; i < 3; i++) await new Promise(requestAnimationFrame); }"""
 # The page kept up edit by edit, against the same text drawn from nothing: what differs, or "".
-AFRESH = """() => { const look = () => ({ page: document.getElementById('page').innerHTML.replace(/ style="[^"]*"/g, ''), gaps: debug.text.lineInfo ? [...Array(debug.text.lineCount()).keys()].map(i => (debug.text.lineInfo(i).widgets ?? []).reduce((sum, w) => sum + w.node.offsetHeight, 0)) : [] });
-  const kept = look(); debug.shown.now(true); const fresh = look();
+AFRESH = """async () => { const look = () => ({ page: document.getElementById('page').innerHTML.replace(/ style="[^"]*"/g, ''), gaps: [...Array(debug.text.lineCount()).keys()].map(i => (debug.text.lineInfo(i).widgets ?? []).reduce((sum, w) => sum + w.node.offsetHeight, 0)) });
+  const kept = look(); debug.shown.now(true); await new Promise((ok) => setTimeout(ok, 400)); const fresh = look();
   return (kept.page === fresh.page ? '' : 'page ') + (kept.gaps.every((g, i) => Math.abs(g - fresh.gaps[i]) <= 2) ? '' : 'gaps ' + JSON.stringify(kept.gaps.map((g, i) => [i, g, fresh.gaps[i]]).filter(([, g, f]) => Math.abs(g - f) > 2))); }"""
+SAVED = "document.getElementById('saved').textContent === 'Saved'"
+DRAWN = "debug.text.getValue() && [...document.images].every(i => i.complete) && " + SAVED
 
 
-def expect(what: str, got: object, wanted: object) -> None:
-    print("ok " if got == wanted else "BAD", what, got if got == wanted else f"{got!r}, not {wanted!r}", flush=True)
-    if got != wanted:
-        sys.exit(1)
+class Bad(Exception):
+    pass
 
 
-class Quiet(http.server.SimpleHTTPRequestHandler):
-    def log_message(self, *_: object) -> None:
-        pass
+class Levelmd:
+    """An app of its own, with a folder of made-up files."""
+
+    def __init__(self, play, folder: pathlib.Path) -> None:
+        self.folder, self.profile, self.said = folder, folder / "profile", []
+        for name, text in {"docs/page.md": SAMPLE, "docs/other.md": "# Other\n", "docs/a b é.md": "# Spaces\n", "images/square.svg": SQUARE}.items():
+            (folder / name).parent.mkdir(exist_ok=True)
+            (folder / name).write_text(text)
+        self.log = (folder / "log").open("w+")
+        self.running = self.start("docs/page.md", "--remote-debugging-port=0")
+        port = self.until(lambda: (self.profile / "DevToolsActivePort").read_text().split("\n")[0] if (self.profile / "DevToolsActivePort").exists() else "", "the app starts")
+        self.browser = play.chromium.connect_over_cdp(f"http://127.0.0.1:{port}")
+        self.errors: list[str] = []
+
+    def start(self, name: str, *more: str) -> subprocess.Popen:
+        return subprocess.Popen([APP, self.folder / name, "--hidden", f"--user-data-dir={self.profile}", *more], stdout=self.log, stderr=subprocess.DEVNULL, env={k: v for k, v in os.environ.items() if k != "ELECTRON_RUN_AS_NODE"})
+
+    def pages(self) -> list[Page]:
+        return [page for context in self.browser.contexts for page in context.pages]
+
+    def page(self, name: str) -> Page:
+        """The window of a file, once it is drawn."""
+        def there() -> Page | None:
+            for page in self.pages():
+                try:
+                    if page.evaluate("document.getElementById('path')?.textContent ?? ''").endswith(name) and page.evaluate(DRAWN):
+                        return page
+                except Error:
+                    pass  # just opening
+            return None
+        page = self.until(there, f"a window for {name}")
+        page.on("pageerror", lambda error: self.errors.append(str(error)))
+        return page
+
+    def open(self, name: str) -> Page:
+        """As a second `levelmd file.md` does."""
+        self.start(name).wait(10)
+        return self.page(name)
+
+    def until(self, what, why: str, seconds: float = 8):
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            if got := what():
+                return got
+            if self.browser_alive():
+                self.pages()[0].wait_for_timeout(25) if self.pages() else time.sleep(0.025)
+            else:
+                time.sleep(0.025)
+        raise Bad(f"never came: {why}")
+
+    def browser_alive(self) -> bool:
+        return hasattr(self, "browser") and self.running.poll() is None
+
+    def expect(self, what: str, got: object, wanted: object = True) -> None:
+        if got != wanted:
+            raise Bad(f"{what}: {got!r}, not {wanted!r}")
+        self.said.append(what)
+
+    def disk(self, name: str) -> str:
+        return (self.folder / name).read_bytes().decode()
+
+    def shows(self, page: Page, what: str) -> None:
+        self.until(lambda: page.evaluate(what), what)
+
+
+def insert(page: Page, words: str, line: int = 0, ch: int = 2) -> None:
+    page.evaluate("([w, line, ch]) => debug.text.replaceRange(w, { line, ch }, { line, ch }, '+input')", [words, line, ch])
+
+
+def writing(it: Levelmd, pictures: pathlib.Path | None) -> None:
+    name, file = "docs/page.md", it.folder / "docs/page.md"
+    file.chmod(0o640)
+    page = it.page(name)
+    it.expect("both sides are level, to 1.5 px", page.evaluate(LEVEL) < 1.5)
+    it.expect("the picture shows, the missing one and the web's do not", page.evaluate("[document.images.length, document.images[0].naturalWidth, /\\[not there\\] \\[web\\]/.test(document.getElementById('page').innerText)]"), [1, 120, True])
+    it.expect("no HTML or script of the file runs", page.evaluate("[globalThis.hacked ?? 0, document.querySelectorAll('#page script, #page [onerror], #page a[href^=javascript]').length]"), [0, 0])
+    it.expect("the page cannot reach the network, nor read the disk", page.evaluate("async () => { const no = async (to) => { try { await fetch(to); return 'yes'; } catch { return 'no'; } }; return [await no('https://example.com'), await no('disk://local/etc/hosts'), typeof require, typeof process]; }"), ["no", "no", "undefined", "undefined"])
+    if pictures:
+        page.screenshot(path=str(pictures / "app.png"))
+
+    page.evaluate("debug.text.focus(); debug.text.setCursor(debug.text.lineCount(), 0)")
+    page.keyboard.type("Typed hère.")
+    it.until(lambda: "Typed hère." in it.disk(name), "what is typed is in the file")
+    it.expect("what is typed is in the file, and nothing else changed", it.disk(name), SAMPLE + "Typed hère.")
+    it.expect("the file keeps its rights, and nothing is left beside it", [oct(file.stat().st_mode & 0o777), sorted(p.name for p in file.parent.iterdir())], ["0o640", ["a b é.md", "other.md", "page.md"]])
+    it.expect("it is on the page, still level", [page.inner_text("#page .block:last-child"), page.evaluate(LEVEL) < 1.5], ["The end. Typed hère.", True])
+
+    file.write_text(it.disk(name).replace("Typed hère", "Changed by an agent"))
+    it.shows(page, "debug.text.getValue().includes('Changed by an agent') && " + SAVED)
+    it.expect("someone else's change shows by itself", True)
+    insert(page, "A")
+    file.write_text(it.disk(name) + "\n\nTheirs.\n")
+    it.shows(page, "document.querySelectorAll('#clash button').length === 2")
+    it.expect("both changed: nothing is written over", [it.disk(name).startswith("# A made"), "Theirs." in it.disk(name)], [True, True])
+    page.click("text=Take theirs")
+    it.shows(page, "debug.text.getValue().includes('Theirs.') && !document.getElementById('clash').firstChild && " + SAVED)
+    insert(page, "B")
+    file.write_text(it.disk(name) + "\nMore.\n")
+    it.shows(page, "document.querySelectorAll('#clash button').length === 2")
+    page.click("text=Keep mine")
+    it.until(lambda: it.disk(name).startswith("# BA made"), "mine is kept")
+    it.expect("theirs is taken, or mine is kept", "More." in it.disk(name), False)
+    insert(page, "C")
+    it.until(lambda: it.disk(name).startswith("# CBA made"), "one goes on writing after the question")
+    file.write_text(it.disk(name) + "\nAgain.\n")
+    it.shows(page, "debug.text.getValue().includes('Again.')")
+    it.expect("and the next change of someone else still shows", True)
+    page.evaluate("debug.commands.undo()")
+    it.until(lambda: "Again." not in it.disk(name) and it.disk(name) == page.evaluate("debug.text.getValue()"), "undo is saved too")
+    it.expect("undo is saved too", True)
+    insert(page, "Last. ")
+    it.expect("no error in the page", it.errors, [])
+    it.running.terminate()
+    it.running.wait(10)
+    it.expect("quitting saves first", it.disk(name).startswith("# Last. "))
+
+
+def opening(it: Levelmd, _) -> None:
+    page = it.page("docs/page.md")
+    page.click("#page a:text('the other')")
+    other = it.page("docs/other.md")
+    page.click("#page a:text('the other')")
+    page.click("#page a:text('a trap')")
+    it.open("docs/a b é.md")
+    it.expect("a link opens another file in a window of its own, once; spaces and accents in a name", len(it.pages()), 3)
+
+    (it.folder / "docs/windows.md").write_bytes("\ufeff# Windows\r\n\r\nTwo.\r\n".encode())
+    windows = it.open("docs/windows.md")
+    insert(windows, "X")
+    it.until(lambda: "XWindows" in it.disk("docs/windows.md"), "typed in a Windows file")
+    it.expect("Windows line ends and the byte-order mark stay", it.disk("docs/windows.md"), "\ufeff# XWindows\r\n\r\nTwo.\r\n")
+    (it.folder / "latin.md").write_bytes(b"# \xe9")
+    it.start("latin.md").wait(10)
+    it.until(lambda: "refused latin.md: It is not UTF-8" in (it.folder / "log").read_text(), "a file that is not UTF-8 is refused")
+    it.expect("a file that is not UTF-8 is not opened", len(it.pages()), 4)
+
+    (it.folder / "docs/other.md").unlink()
+    it.shows(other, "document.getElementById('saved').textContent.startsWith('The file is gone')")
+    insert(other, "Not lost: ")
+    it.shows(other, "document.querySelectorAll('#clash button').length === 1")
+    it.expect("a file that is gone does not come back by itself", (it.folder / "docs/other.md").exists(), False)
+    other.click("text=Write it again")
+    it.until(lambda: (it.folder / "docs/other.md").exists(), "it is written again")
+    it.expect("and is written again when asked", it.disk("docs/other.md"), "# Not lost: Other\n")
+
+    insert(other, "Kept. ")
+    other.evaluate("window.close()")
+    it.until(lambda: len(it.pages()) == 3, "the window closes")
+    it.expect("a window that closes saves first", it.disk("docs/other.md"), "# Kept. Not lost: Other\n")
+    insert(windows, "Mine ")
+    (it.folder / "docs/windows.md").write_text("# Theirs\n")
+    it.running.terminate()  # as when the computer shuts down: it is asked to quit
+    it.shows(windows, "document.querySelectorAll('#clash button').length === 2")
+    it.expect("quitting waits when both changed", [it.disk("docs/windows.md"), it.running.poll()], ["# Theirs\n", None])
+
+
+def long(it: Levelmd, _) -> None:
+    (it.folder / "long.md").write_text("\n".join(f"## Part {i}\n\nSome words for part {i}, enough of them to fill a line or more of the narrow side.\n\n- one\n- two\n" for i in range(430)))
+    page = it.open("long.md")
+    took = page.evaluate("""async () => { const frame = () => new Promise(requestAnimationFrame), took = [];
+      for (let i = 0; i < 7; i++) { const from = performance.now(); debug.text.replaceRange('x', { line: 1290, ch: 0 }, { line: 1290, ch: 0 }, '+input'); await frame(); await frame(); took.push(performance.now() - from); } return Math.round(took.sort((a, b) => a - b)[3]); }""")
+    it.expect(f"a key in a file of {page.evaluate('debug.text.lineCount()')} lines is drawn within 150 ms ({took} ms)", took < 150)
+    it.shows(page, SAVED)
+
+    page.evaluate("debug.text.setCursor(0, 0); document.getElementById('both').scrollTop = 20000")
+    seen = "(() => { const edge = document.getElementById('both').getBoundingClientRect().top, row = [...document.querySelectorAll('#source pre.CodeMirror-line')].find(r => r.getBoundingClientRect().bottom > edge); return [row.textContent, Math.round(row.getBoundingClientRect().top)]; })()"
+    before = page.evaluate(seen)
+    (it.folder / "long.md").write_text("Ten lines more, from an agent.\n\n" * 10 + it.disk("long.md"))
+    it.shows(page, "debug.text.getValue().startsWith('Ten lines') && " + SAVED)
+    after = page.evaluate(seen)
+    it.expect("someone else's lines above do not move what one reads", [after[0], abs(after[1] - before[1]) <= 2], [before[0], True])
+
+    page.evaluate("debug.commands.find()")
+    page.keyboard.type("PART 200")
+    it.expect("find: the first one from the cursor, in view", page.evaluate("[document.getElementById('count').textContent, debug.text.getSelection(), debug.text.charCoords(debug.text.getCursor(), 'window').top > 40 && debug.text.charCoords(debug.text.getCursor(), 'window').top < innerHeight]"), ["1 of 2", "Part 200", True])
+    page.keyboard.press("Enter")
+    page.keyboard.press("Enter")
+    page.keyboard.press("Shift+Enter")
+    it.expect("the next ones, around the end, and back", page.evaluate("[document.getElementById('count').textContent, debug.text.getSelection()]"), ["2 of 2", "part 200"])
+    page.keyboard.press("Escape")
+    it.expect("Escape goes back to the text", page.evaluate("[document.getElementById('seek').hidden, debug.text.hasFocus()]"), [True, True])
+
+    (it.folder / "docs/fuzz.md").write_text(SAMPLE * 3)
+    page = it.open("docs/fuzz.md")
+    worst = 0.0
+    for seed in range(40):
+        page.evaluate(FUZZ, seed)
+        worst = max(worst, page.evaluate(LEVEL))
+    it.expect("40 edits at random: still level", worst < 1.5)
+    it.expect("and the same as drawn afresh", page.evaluate(AFRESH), "")
+    it.shows(page, SAVED)
+    it.expect("and the same on the disk", it.disk("docs/fuzz.md"), page.evaluate("debug.text.getValue()"))
+
+
+def late(*_: object) -> None:
+    raise Bad("a minute has gone by")
+
+
+def part(of, pictures: pathlib.Path | None) -> tuple[list[str], str]:
+    signal.signal(signal.SIGALRM, late)
+    signal.alarm(60)
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp, sync_playwright() as play:
+        it = None
+        try:
+            it = Levelmd(play, pathlib.Path(tmp).resolve())
+            of(it, pictures)
+            it.expect("no error in the page", it.errors, [])
+            return it.said, ""
+        except (Bad, Error) as error:
+            return it.said if it else [], f"{of.__name__}: {error}"
+        finally:
+            if it:
+                it.running.kill()
 
 
 def main() -> None:
     pictures = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else None
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Quiet, directory=str(ROOT)))
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    address = f"http://localhost:{server.server_port}/"
-    with tempfile.TemporaryDirectory() as profile, sync_playwright() as play:
-        browser = play.chromium.launch_persistent_context(profile, channel="chrome", headless=True, viewport={"width": 1500, "height": 950})
-        browser.set_default_timeout(8000)
-        browser.add_init_script(HELPERS)
-        page = browser.new_page()
-        wrong: list[str] = []
-        page.on("pageerror", lambda error: wrong.append(str(error)))
-        page.on("console", lambda said: wrong.append(said.text) if said.type == "error" else None)
-
-        def until(what: str, arg: object = None) -> None:
-            """Wait for it. Playwright's own way needs eval, which the page's security policy forbids: the policy stays on here."""
-            end = time.monotonic() + 8
-            while time.monotonic() < end:
-                try:
-                    if page.evaluate(what, arg):
-                        return
-                except Error as error:  # between two pages
-                    if "context was destroyed" not in str(error) and "null" not in str(error):
-                        raise
-                page.wait_for_timeout(40)
-            raise SystemExit(f"BAD never came: {what}")
-
-        def put(path: str, text: str) -> None:
-            page.evaluate("([path, text]) => disk.put(path, text)", [path, text])
-
-        def disk(path: str) -> str:
-            return page.evaluate("(path) => disk.get(path)", path)
-
-        def there(path: str, words: str) -> None:
-            until("async ([path, words]) => (await disk.get(path)).includes(words)", arg=[path, words])
-
-        def opened(path: str) -> None:
-            page.goto(address + "?" + path.replace("/", "") + "#demo/" + path)
-            until("!document.getElementById('both').hidden && document.getElementById('saved').textContent === 'Saved'")
-
-        def insert(words: str, line: int = 0, ch: int = 2) -> None:
-            page.evaluate("([w, line, ch]) => debug.text.replaceRange(w, { line, ch }, { line, ch }, '+input')", [words, line, ch])
-
-        page.goto(address)
-        expect("with no link: the start page", page.inner_text("#start h1"), "levelmd")
-        put("docs/page.md", SAMPLE)
-        put("docs/other.md", "# Other\n")
-        put("docs/a b é.md", "# Spaces\n")
-        put("docs/windows.md", "\ufeff# Windows\r\n\r\nTwo.\r\n")
-        put("images/square.svg", SQUARE)
-
-        page.goto(address + "?1#demo/docs/none.md")
-        page.click("#start button")
-        page.wait_for_selector("#start .wrong")
-        expect("a folder without the link's file is refused", "has no docs/none.md" in page.inner_text("#start .wrong"), True)
-        page.goto(address + "?2#demo/docs/page.md")
-        page.click("text=Choose the folder")
-        until("document.images.length && [...document.images].every(i => i.complete && i.naturalWidth)")
-        opened("docs/page.md")
-        expect("the folder is known the next time, with no click", page.inner_text("#path"), "demo/docs/page.md")
-        until("document.images.length && [...document.images].every(i => i.complete && i.naturalWidth)")
-        page.wait_for_timeout(200)
-        expect("both sides are level, to 1.5 px", page.evaluate(LEVEL) < 1.5, True)
-        expect("no HTML or script of the file runs", page.evaluate("[globalThis.hacked ?? 0, document.querySelectorAll('#page script, #page [onerror], #page a[href^=javascript]').length]"), [0, 0])
-        if pictures:
-            page.screenshot(path=str(pictures / "page.png"))
-
-        page.evaluate("debug.text.focus(); debug.text.setCursor(debug.text.lineCount(), 0)")
-        page.keyboard.type("Typed here.")
-        there("docs/page.md", "Typed here.")
-        expect("what is typed is in the file, and nothing else changed", disk("docs/page.md") == SAMPLE + "Typed here.", True)
-        expect("it is on the page", page.inner_text("#page .block:last-child"), "The end. Typed here.")
-        expect("still level", page.evaluate(LEVEL) < 1.5, True)
-        put("docs/page.md", disk("docs/page.md").replace("Typed here", "Changed by an agent"))
-        until("debug.text.getValue().includes('Changed by an agent')")
-        expect("someone else's change shows by itself", page.inner_text("#saved"), "Saved")
-
-        insert("A")
-        put("docs/page.md", disk("docs/page.md") + "\n\nTheirs.\n")
-        page.wait_for_selector("#clash button")
-        expect("both changed: nothing is written over", [disk("docs/page.md").startswith("# A made"), "Theirs." in disk("docs/page.md")], [True, True])
-        page.click("text=Take theirs")
-        expect("theirs is taken", ["Theirs." in page.evaluate("debug.text.getValue()"), page.inner_text("#clash")], [True, ""])
-        insert("B")
-        put("docs/page.md", disk("docs/page.md") + "\nMore.\n")
-        page.click("text=Keep mine")
-        there("docs/page.md", "# BA made")
-        expect("or mine is kept", "More." in disk("docs/page.md"), False)
-
-        insert("C")
-        page.click("#page a:text('the other')")
-        until("document.getElementById('path').textContent === 'demo/docs/other.md'")
-        expect("a link to another file opens it, the first one saved", disk("docs/page.md").startswith("# CBA made"), True)
-        opened("docs/a%20b%20%C3%A9.md")
-        expect("spaces and accents in a link", page.inner_text("#page h1"), "Spaces")
-        opened("docs/windows.md")
-        insert("X")
-        there("docs/windows.md", "XWindows")
-        expect("Windows line ends and the byte-order mark stay", disk("docs/windows.md"), "\ufeff# XWindows\r\n\r\nTwo.\r\n")
-        page.evaluate("async () => { const out = await (await disk.file('latin.md', true)).createWritable(); await out.write(new Uint8Array([35, 32, 233])); await out.close(); }")
-        page.goto(address + "?3#demo/latin.md")
-        page.wait_for_selector("#start .wrong")
-        expect("a file that is not UTF-8 is not opened", "not UTF-8" in page.inner_text("#start .wrong"), True)
-
-        put("long.md", "\n".join(f"## Part {i}\n\nSome words for part {i}, enough of them to fill a line or more of the narrow side.\n\n- one\n- two\n" for i in range(430)))
-        opened("long.md")
-        insert("", 1290, 0)
-        took = page.evaluate("""async () => { const frame = () => new Promise(requestAnimationFrame), took = [];
-          for (let i = 0; i < 5; i++) { const from = performance.now(); debug.text.replaceRange('x', { line: 1290, ch: 0 }, { line: 1290, ch: 0 }, '+input'); await frame(); await frame(); took.push(performance.now() - from); } return Math.round(took.sort((a, b) => a - b)[2]); }""")
-        print(f"    a key in a file of {page.evaluate('debug.text.lineCount()')} lines: {took} ms")
-
-        expect("a key in it is drawn within 150 ms", took < 150, True)
-
-        put("fuzz.md", SAMPLE * 3)
-        opened("fuzz.md")
-        until("document.images.length === 3 && [...document.images].every(i => i.complete)")
-        worst = 0.0
-        for seed in range(40):
-            page.evaluate(FUZZ, seed)
-            worst = max(worst, page.evaluate(LEVEL))
-        expect("40 edits at random: still level", worst < 1.5, True)
-        expect("and the same as drawn afresh", page.evaluate(AFRESH), "")
-
-        opened("docs/other.md")
-        page.evaluate("navigator.serviceWorker.ready")
-        expect("no error in the page", wrong, [])
-        server.shutdown()
-        server.server_close()
-        page.reload()
-        until("document.getElementById('path').textContent === 'demo/docs/other.md'")
-        expect("it opens with no network", page.inner_text("#page h1"), "Other")
-        browser.close()
+    if not APP.exists():
+        raise SystemExit("there is no app yet: pixi run build")
+    with concurrent.futures.ProcessPoolExecutor() as pool:
+        results = list(pool.map(part, (writing, opening, long), (pictures,) * 3))
+    subprocess.run([FORGET, "-u", ROOT / "build/levelmd.app"], check=False, capture_output=True)  # macOS notes every app that runs, and would open .md files with this one
+    for said, wrong in results:
+        print("\n".join(f"ok  {what}" for what in said) + (f"\nBAD {wrong}" if wrong else ""))
+    if any(wrong for _, wrong in results):
+        raise SystemExit(1)
 
 
-main()
+if __name__ == "__main__":
+    main()

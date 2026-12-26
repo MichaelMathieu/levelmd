@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src disk: data:; base-uri 'none'; form-action 'none'">
+<title>levelmd</title>
+<link rel="stylesheet" href="vendor/codemirror.css">
+<link rel="stylesheet" href="style.css">
+<header>
+  <b id="path"></b><span id="saved"></span><span id="clash" role="alert"></span>
+  <span id="seek" hidden><span id="count"></span><input id="find" type="search" placeholder="Find in the text" aria-label="Find in the text"></span>
+</header>
+<div id="both"><div id="source" aria-label="The text, in Markdown"></div><article id="page"></article></div>
+<script src="vendor/codemirror.js"></script>
+<script type="module" src="page.js"></script>
+</html>

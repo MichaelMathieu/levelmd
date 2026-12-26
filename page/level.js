@@ -5,15 +5,12 @@ import { Marked } from "./vendor/marked.esm.js";
 const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 const lines = (s) => s.split("\n").length - 1;
 
-/** `text`: the CodeMirror; `source`, `page`: the two sides; `both`: what scrolls. `picture(href)`: its address or null; `link(href)`: where it goes in the app, or null. */
-export function sides({ text, source, page, both, picture, link }) {
+/** `text`: the CodeMirror; `source`, `page`: the two sides; `both`: what scrolls. `picture(href)`: its address, or null; `goes(href)`: whether a click on that link leads somewhere. */
+export function sides({ text, source, page, both, picture, goes }) {
   const md = new Marked({ gfm: true, renderer: {
     html: ({ text: raw }) => (/^<\/?(br|kbd|sub|sup|del)\s*\/?>$/.test(raw.trim()) ? raw : /^<!--/.test(raw.trim()) ? "" : esc(raw)), // files come from many hands: no HTML of theirs runs here
     image({ href, text: alt }) { const src = picture(href); return src === null ? `[${esc(alt || href)}]` : `<img alt="${esc(alt)}" src="${esc(src)}">`; },
-    link({ href, tokens }) {
-      const words = this.parser.parseInline(tokens), inside = link(href);
-      return /^https?:/.test(href) ? `<a href="${esc(href)}" target="_blank" rel="noreferrer">${words}</a>` : inside ? `<a href="${esc(inside)}">${words}</a>` : `<a title="${esc(href)}">${words}</a>`;
-    },
+    link({ href, tokens }) { return `<a title="${esc(href)}"${goes(href) ? ` href="#" data-to="${esc(href)}"` : ""}>${this.parser.parseInline(tokens)}</a>`; },
   } });
   const drawn = (token) => md.parser([token]).replace(/\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]/, "<b>$1</b><br>");
 
@@ -90,5 +87,6 @@ export function sides({ text, source, page, both, picture, link }) {
   const soon = () => { if (!drawing) drawing = requestAnimationFrame(() => { drawing = 0; now(); }); };
   new ResizeObserver(() => { if (!drawing) level(); }).observe(both);
   page.addEventListener("load", () => { if (!drawing) level(); }, true); // a picture has come: it takes its height
+  page.addEventListener("error", ({ target }) => { if (target.tagName === "IMG") { target.replaceWith(`[${target.alt || "no picture"}]`); if (!drawing) level(); } }, true); // or there is none: its words do
   return { now, soon, get pairs() { return pairs; } };
 }

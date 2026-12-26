@@ -1,0 +1,7 @@
+{
+  "name": "levelmd",
+  "version": "0.1.0",
+  "description": "Edit Markdown files side by side with the page they make, the two kept level.",
+  "license": "MIT",
+  "main": "app/main.js"
+}

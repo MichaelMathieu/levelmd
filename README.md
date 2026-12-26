@@ -1,53 +1,46 @@
 # levelmd
 
-Edit the Markdown files on your disk in the browser: the text on the left, the page it makes on the right, and **the two kept level**. Each paragraph, list item and table row stands beside its own text, under a single scrollbar.
+Edit Markdown files with the text on the left, the page it makes on the right, and **the two kept level**: each paragraph, list item and table row stands beside its own text, under a single scrollbar.
 
-**Open it: <https://michaelmathieu.github.io/levelmd/>** (Chrome, Edge or Chromium on a computer)
+It comes as a small program for the Mac, and as an extension for VS Code. Both show the same page and work on the files of your disk. There is no account, no server, and nothing goes to the network.
 
-There is no server and no account. The page reads and writes your files itself, through the browser; they are not sent anywhere.
+## Install
 
-## Links to a file
+There is nothing to download ready-made yet: it is built on your Mac, in one step. You need [pixi](https://pixi.sh).
 
-1. On the start page, **Add a folder** and choose one, `notes` for instance.
-2. This link now opens a file in it, on this computer:
+```bash
+git clone https://github.com/MichaelMathieu/levelmd.git
+cd levelmd
+pixi run install
+```
 
-   ```
-   https://michaelmathieu.github.io/levelmd/#notes/path/to/file.md
-   ```
+This puts **levelmd** in Applications and, when VS Code is there, its extension in VS Code. To have every `.md` file open in levelmd from the Finder: select one, *File > Get Info*, *Open with*, levelmd, *Change All*.
 
-If the browser asks again at the next visit, choose **Allow on every visit**: links then open with no question. A link to a folder that was never added asks for it.
+It never updates by itself. To update it: `git pull`, then `pixi run install` again.
 
-The link starts with the folder's *name*, not its place on the disk. Spaces and accents are written as in any address (`%20`).
+## In VS Code
 
-This suits a coding agent that wants you to review what it wrote. Tell it, in its instructions file: "To have me edit a Markdown file of this repository, give me the link `https://michaelmathieu.github.io/levelmd/#<repository folder>/<path of the file>`."
+A `.md` file opens in levelmd: from the explorer, or by a click on a link to it, in a chat with a coding agent for instance. Diffs stay as VS Code shows them. For the plain text, right-click the tab and choose *Reopen Editor With*. It needs VS Code 1.151 or later.
 
 ## Good to know
 
-- **Saving** is by itself, about half a second after you stop typing.
-- **When something else changes the file** (an agent, git), the page follows within a second or so. If you both changed it, nothing is written over: you choose *Keep mine* or *Take theirs*.
-- **Some folders are refused** by the browser as a whole, such as your home folder or Documents. Add a folder inside it, or use **Open a file**.
-- **Firefox and Safari** do not let a page edit files on the disk. Brave turns this off by default.
-- **HTML inside a file** is shown as text, except `br`, `kbd`, `sub`, `sup` and `del`. Pictures from the web are not loaded; those in the folder are.
-- **Not there yet**: opening from the Finder or another file manager, a VS Code extension, Mermaid diagrams, footnotes, front matter, the browser's spell-check.
+- **Saving** is by itself, about half a second after you stop typing, and when a window closes.
+- **When something else changes the file** (an agent, git), the page follows at once, without moving what you are reading. If you both changed it, nothing is written over: you choose *Keep mine* or *Take theirs*.
+- **HTML inside a file** is shown as text, except `br`, `kbd`, `sub`, `sup` and `del`. Pictures of your disk show; pictures from the web are not loaded.
+- **Not there yet**: Linux and Windows, Mermaid diagrams, footnotes, front matter, spell-check.
 
 ## Working on it
 
-Plain JavaScript, no build step. With [pixi](https://pixi.sh):
-
-```bash
-pixi run serve
-pixi run check
-```
-
-`serve` gives <http://localhost:8140>; `check` drives the page in a headless Chrome, which must be installed.
-
 | File | What it does |
 |---|---|
-| `app.js` | the page: the link, the start page, keeping in step with the disk |
-| `files.js` | the folders the browser was allowed to open; reading and writing |
-| `level.js` | Markdown to page, and the two sides kept level |
-| `sw.js` | opens the page without a network |
+| `page/` | the page: `page.js` the text and the keys, `level.js` Markdown to page and the two sides kept level |
+| `keep.js` | a file kept in step with the disk: reading, saving, and the question when both changed |
+| `app/` | the program: [Electron](https://www.electronjs.org), one window for each file |
+| `vscode/` | the extension |
+| `build.py` | makes both. It downloads the official Electron, checks it, and nothing else |
+
+`pixi run check` drives the built program, and `pixi run check-vscode` the extension in a VS Code of its own. Neither shows anything on the screen.
 
 ## Licence
 
-[MIT](LICENSE). It includes [CodeMirror 5](https://codemirror.net/5/) and [marked](https://marked.js.org), both MIT: their licences are in `vendor/`.
+[MIT](LICENSE). It includes [CodeMirror 5](https://codemirror.net/5/) and [marked](https://marked.js.org), both MIT: their licences are in `page/vendor/`.

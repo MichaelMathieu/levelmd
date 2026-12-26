@@ -10,5 +10,7 @@ python = "3.13.*"
 playwright = ">=1.45"
 
 [tasks]
-check = "python check/check.py"
-serve = "python -m http.server 8140 --bind 127.0.0.1"
+build = "python build.py"
+install = "python build.py install"
+check = { cmd = "python check/check.py", depends-on = ["build"] }
+check-vscode = { cmd = "python check/vscode.py", depends-on = ["build"] }

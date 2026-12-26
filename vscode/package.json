@@ -1,0 +1,27 @@
+{
+  "name": "levelmd",
+  "displayName": "levelmd",
+  "description": "Edit Markdown files side by side with the page they make, the two kept level.",
+  "version": "0.1.0",
+  "publisher": "levelmd",
+  "license": "MIT",
+  "repository": { "type": "git", "url": "https://github.com/MichaelMathieu/levelmd.git" },
+  "engines": { "vscode": "^1.151.0" },
+  "categories": ["Other"],
+  "main": "./vscode/extension.js",
+  "extensionKind": ["workspace"],
+  "capabilities": { "untrustedWorkspaces": { "supported": true }, "virtualWorkspaces": false },
+  "contributes": {
+    "customEditors": [
+      {
+        "viewType": "levelmd",
+        "displayName": "levelmd",
+        "selector": [
+          { "filenamePattern": "file:/**/*.{md,markdown}" },
+          { "filenamePattern": "vscode-remote:/**/*.{md,markdown}" }
+        ],
+        "priority": { "textEditor": "default", "diffEditor": "explicit" }
+      }
+    ]
+  }
+}
