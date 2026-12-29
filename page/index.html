@@ -6,10 +6,11 @@
 <link rel="stylesheet" href="vendor/codemirror.css">
 <link rel="stylesheet" href="style.css">
 <header>
-  <b id="path"></b><span id="saved"></span><span id="clash" role="alert"></span>
+  <b id="path"><bdi></bdi></b><span id="saved"></span><span id="clash" role="alert"></span>
   <span id="seek" hidden><span id="count"></span><input id="find" type="search" placeholder="Find in the text" aria-label="Find in the text"></span>
+  <span id="views" role="group" aria-label="What shows"><button data-view="text" title="The text alone" aria-pressed="false">Text</button><button data-view="both" title="The text and the page" aria-pressed="true">Both</button><button data-view="page" title="The page alone" aria-pressed="false">Page</button></span>
 </header>
-<div id="both"><div id="source" aria-label="The text, in Markdown"></div><article id="page"></article></div>
+<div id="both" tabindex="-1"><div id="source" aria-label="The text, in Markdown"></div><article id="page"></article></div>
 <script src="vendor/codemirror.js"></script>
 <script type="module" src="page.js"></script>
 </html>

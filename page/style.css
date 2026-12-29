@@ -4,17 +4,28 @@
 [hidden] { display: none !important; }
 body.vscode-dark, body.vscode-high-contrast { color-scheme: dark; } /* VS Code's own theme, which may not be the system's */
 body.vscode-light, body.vscode-high-contrast-light { color-scheme: light; }
-body { margin: 0; padding: 0; height: 100vh; display: grid; grid-template-rows: auto minmax(0, 1fr); background: var(--bg); color: var(--text); font: 14.5px/1.6 system-ui, sans-serif; }
+body { margin: 0; padding: 0; height: 100vh; display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); background: var(--bg); color: var(--text); font: 14.5px/1.6 system-ui, sans-serif; }
 a { color: var(--link); }
 button { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 5px; padding: 1px 9px; cursor: pointer; }
 header { display: flex; gap: 14px; align-items: center; padding: 6px 16px; border-bottom: 1px solid var(--line); background: var(--box); font-size: 13px; }
+#path { flex-shrink: 1000; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; direction: rtl; } /* too long, it loses its start: the file's name stays */
 #saved { color: var(--dim); }
 #clash { color: var(--look); }
 
-#seek { margin-left: auto; display: flex; gap: 8px; align-items: center; color: var(--dim); }
-#find { font: inherit; width: 220px; padding: 1px 7px; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 5px; }
+#seek { margin-left: auto; min-width: 0; display: flex; gap: 8px; align-items: center; color: var(--dim); }
+#views { margin-left: auto; display: flex; flex: none; }
+#seek:not([hidden]) + #views { margin-left: 0; }
+#views button { border-radius: 0; margin-left: -1px; color: var(--dim); }
+#views button:first-child { border-radius: 5px 0 0 5px; }
+#views button:last-child { border-radius: 0 5px 5px 0; }
+#views button[aria-pressed="true"] { background: var(--on); color: var(--text); }
+#count { white-space: nowrap; }
+#find { font: inherit; width: 220px; min-width: 50px; padding: 1px 7px; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 5px; }
 
-#both { overflow-y: auto; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; }
+#both { overflow-y: auto; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; outline: none; }
+#both[data-view="text"], #both[data-view="page"] { grid-template-columns: minmax(0, 1fr); }
+#both[data-view="text"] #page, #both[data-view="page"] #source { display: none; }
+#both[data-view="text"] #source { border: none; }
 #source { border-right: 1px solid var(--line); min-height: 100%; padding-top: 12px; }
 #source .CodeMirror { height: auto; background: none; color: var(--text); font: 13px/1.6 ui-monospace, monospace; padding: 0 14px 60px; }
 #source .CodeMirror-cursor { border-color: var(--text); }

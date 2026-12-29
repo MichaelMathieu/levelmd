@@ -12,7 +12,9 @@ Read `README.md` first. This repository is **public**: nothing private in it, no
 
 - CodeMirror's `inputStyle: "contenteditable"` loses accents that come from dictation or the accent menu when a key follows within 80 ms. Hence `"textarea"`, without spell-check.
 - `level.js` keeps the blocks and gaps that did not change: drawing everything again took 2.8 s a key on 3000 lines. The random edits in `check/check.py` compare what is kept with a fresh drawing. They also caught a missing picture: whatever changes a height after the drawing (a picture that comes, or does not) must call `level()`.
+- One side can be alone (`look()` in `level.js`): then the gaps go, `level()` does nothing, and the hidden side has no heights to read. CodeMirror draws nothing while it is hidden, hence `text.refresh()` when it shows again. Finding needs the text, so it shows both until Escape.
 - `addLineWidget` is given the `height`, or CodeMirror measures the whole page for each gap.
+- On 3000 lines the two sides are up to 3.4 px apart; the 1.5 px of the checks is on short files. Not looked into.
 - `marked` reads a long text very slowly in Apple's engine (681 ms for 3000 lines, 4 ms in Chrome). It matters only if a version is made on the system's own engine.
 - Every text shown has a `version`, and the page says which one it typed in: otherwise a change from the disk that crosses a key on its way would be written over.
 - The page holds no text the program does not know: a VS Code tab disappears without a word, so what was typed must already be on the other side.

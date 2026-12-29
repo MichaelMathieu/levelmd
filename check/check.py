@@ -62,6 +62,18 @@ FUZZ = """async (seed) => { let n = seed * 7919 + 13; const any = (most) => { n 
 AFRESH = """async () => { const look = () => ({ page: document.getElementById('page').innerHTML.replace(/ style="[^"]*"/g, ''), gaps: [...Array(debug.text.lineCount()).keys()].map(i => (debug.text.lineInfo(i).widgets ?? []).reduce((sum, w) => sum + w.node.offsetHeight, 0)) });
   const kept = look(); debug.shown.now(true); await new Promise((ok) => setTimeout(ok, 400)); const fresh = look();
   return (kept.page === fresh.page ? '' : 'page ') + (kept.gaps.every((g, i) => Math.abs(g - fresh.gaps[i]) <= 2) ? '' : 'gaps ' + JSON.stringify(kept.gaps.map((g, i) => [i, g, fresh.gaps[i]]).filter(([, g, f]) => Math.abs(g - f) > 2))); }"""
+# What shows: the view, whether each side does, and how many gaps are left to keep them level.
+SHOWN = """() => { const shows = (id) => document.getElementById(id).getBoundingClientRect().width > 0, padded = ({ element }) => [element, ...element.children].some((e) => e.style.paddingTop);
+  return [document.querySelector('#views [aria-pressed=true]').textContent, shows('source'), shows('page'), [...Array(debug.text.lineCount()).keys()].filter((i) => debug.text.lineInfo(i).widgets?.length).length + debug.pairs.filter(padded).length]; }"""
+# From one view to another and back, at four places: by how many pixels at most the paragraph at the top moves.
+MOVED = """() => { const both = document.getElementById('both'), edge = both.getBoundingClientRect().top; let worst = 0;
+  const own = (e) => e.className === 'block' ? parseFloat(getComputedStyle(e.firstElementChild ?? e).marginTop) : 0;
+  const at = ({ line, element }) => debug.shown.view === 'page' ? element.getBoundingClientRect().top + own(element) : document.querySelectorAll('#source pre.CodeMirror-line')[line].getBoundingClientRect().top;
+  for (const part of [.1, .3, .5, .7]) { const i = Math.floor(debug.pairs.length * part); both.scrollTop += at(debug.pairs[i]) - edge - 5; const was = at(debug.pairs[i]);
+    for (const view of ['text', 'both', 'page', 'both', 'page', 'text', 'both']) { debug.commands[view](); worst = Math.max(worst, Math.abs(at(debug.pairs[i]) - was)); } }
+  return worst; }"""
+# The text as it is drawn, line by line, is the text.
+WRITTEN = "[...document.querySelectorAll('#source pre.CodeMirror-line')].map((row) => row.textContent.replace(/\\u200b/g, '')).join('\\n') === debug.text.getValue()"
 SAVED = "document.getElementById('saved').textContent === 'Saved'"
 DRAWN = "debug.text.getValue() && [...document.images].every(i => i.complete) && " + SAVED
 
@@ -264,6 +276,67 @@ def long(it: Levelmd, _) -> None:
     it.expect("and the same on the disk", it.disk("docs/fuzz.md"), page.evaluate("debug.text.getValue()"))
 
 
+def alone(it: Levelmd, pictures: pathlib.Path | None) -> None:
+    name = "docs/varied.md"
+    (it.folder / name).write_text(SAMPLE * 12)
+    page = it.open(name)
+    row = "(line) => document.querySelectorAll('#source pre.CodeMirror-line')[line].getBoundingClientRect().top"
+    page.evaluate("debug.text.focus(); debug.text.setCursor(160, 0); debug.text.scrollIntoView({ line: 160, ch: 0 }, 300)")
+    before = page.evaluate(row, 160)
+    page.click("#views >> text=Text")
+    it.expect("the text alone, without the gaps", page.evaluate(SHOWN), ["Text", True, False, 0])
+    it.expect("the line being written does not move", abs(page.evaluate(row, 160) - before) <= 2)
+    page.keyboard.type("Typed alone. ")
+    it.until(lambda: it.disk(name).split("\n")[160].startswith("Typed alone. "), "one goes on typing, and it is saved")
+    if pictures:
+        page.screenshot(path=str(pictures / "text.png"))
+    page.click("#views >> text=Both")
+    it.expect("both again: what was typed is on the page, level", [page.evaluate(SHOWN)[:3], "Typed alone." in page.inner_text("#page"), page.evaluate(LEVEL) < 1.5], [["Both", True, True], True, True])
+
+    page.click("#views >> text=Page")
+    it.expect("the page alone, without the gaps", page.evaluate(SHOWN), ["Page", False, True, 0])
+    if pictures:
+        page.screenshot(path=str(pictures / "page.png"))
+    text, was = it.disk(name), page.evaluate("document.getElementById('both').scrollTop")
+    page.keyboard.press("PageDown")
+    it.shows(page, f"document.getElementById('both').scrollTop > {was} + 100")
+    page.keyboard.press("Space")
+    page.wait_for_timeout(700)
+    it.expect("there the keys scroll, and write nothing", [page.evaluate("debug.text.getValue()") == text, it.disk(name) == text], [True, True])
+    first = "() => { const edge = document.getElementById('both').getBoundingClientRect().top, one = debug.pairs.find(({ element }) => element.getBoundingClientRect().top >= edge); globalThis.seen ??= one.element; return seen.isConnected && Math.round(seen.getBoundingClientRect().top); }"
+    before = page.evaluate(first)
+    (it.folder / name).write_text("Ten lines more, from an agent.\n\n" * 10 + it.disk(name))
+    it.shows(page, "document.getElementById('page').innerText.startsWith('Ten lines') && " + SAVED)
+    it.expect("someone else's lines above show, and do not move what one reads", abs(page.evaluate(first) - before) <= 2)
+
+    page.evaluate("debug.commands.find()")
+    page.keyboard.type("typed alone")
+    it.expect("to find, the text shows", [page.evaluate(SHOWN)[:3], page.evaluate("debug.text.getSelection()"), page.evaluate(LEVEL) < 1.5, page.evaluate(WRITTEN)], [["Both", True, True], "Typed alone", True, True])
+    page.keyboard.press("Escape")
+    it.expect("and then the page alone again, where it was found", [page.evaluate(SHOWN), page.evaluate("(() => { const p = [...document.querySelectorAll('#page .block')].find((b) => b.textContent.includes('Typed alone')).getBoundingClientRect(); return p.top > 0 && p.bottom < innerHeight; })()")], [["Page", False, True, 0], True])
+    page.evaluate("debug.commands.selectAll()")
+    it.expect("there Select All is the page's", page.evaluate("getSelection().toString().includes('A made-up page') && !getSelection().toString().includes('# A made-up page')"))
+    page.evaluate("debug.commands.both()")
+    it.expect("from a view to another, one stays where one was", page.evaluate(MOVED) <= 2)
+    at_once = page.evaluate("""() => { const both = document.getElementById('both'), rows = () => document.querySelectorAll('#source pre.CodeMirror-line'), { line, element } = debug.pairs[90]; debug.commands.text();
+      debug.text.replaceRange('\\n\\n\\n\\n\\n', { line: 1, ch: 0 }, undefined, '+input'); both.scrollTop += rows()[line + 5].getBoundingClientRect().top - both.getBoundingClientRect().top - 5; const was = rows()[line + 5].getBoundingClientRect().top;
+      debug.commands.page(); return Math.abs(element.getBoundingClientRect().top + (element.className === 'block' ? parseFloat(getComputedStyle(element.firstElementChild).marginTop) : 0) - was); }""")
+    it.expect("even in the same instant as one types", at_once <= 2)
+
+    (it.folder / "docs/fuzz.md").write_text(SAMPLE * 3)
+    page, worst = it.open("docs/fuzz.md"), 0.0
+    for seed in range(60):
+        view = ("text", "both", "page")[seed * 7 % 11 % 3]
+        page.evaluate("(view) => debug.commands[view]()", view)
+        page.evaluate(FUZZ, seed)
+        worst = max(worst, page.evaluate(LEVEL) if view == "both" else 0)
+    page.evaluate("debug.commands.both()")
+    it.expect("60 edits at random in one view or another: still level", max(worst, page.evaluate(LEVEL)) < 1.5)
+    it.expect("and the same as drawn afresh", [page.evaluate(WRITTEN), page.evaluate(AFRESH)], [True, ""])
+    it.shows(page, SAVED)
+    it.expect("and the same on the disk", it.disk("docs/fuzz.md"), page.evaluate("debug.text.getValue()"))
+
+
 def late(*_: object) -> None:
     raise Bad("a minute has gone by")
 
@@ -290,7 +363,7 @@ def main() -> None:
     if not APP.exists():
         raise SystemExit("there is no app yet: pixi run build")
     with concurrent.futures.ProcessPoolExecutor() as pool:
-        results = list(pool.map(part, (writing, opening, long), (pictures,) * 3))
+        results = list(pool.map(part, (writing, opening, long, alone), (pictures,) * 4))
     subprocess.run([FORGET, "-u", ROOT / "build/levelmd.app"], check=False, capture_output=True)  # macOS notes every app that runs, and would open .md files with this one
     for said, wrong in results:
         print("\n".join(f"ok  {what}" for what in said) + (f"\nBAD {wrong}" if wrong else ""))

@@ -26,11 +26,9 @@ text.on("change", (_, change) => {
   host.send({ typed: { text: text.getValue(), version, count: typed } });
   shown.soon();
 });
-const rows = () => document.querySelectorAll("#source pre.CodeMirror-line");
 /** The file's text. Only what differs is put in: the cursor, and what is on the screen, stay where they are. */
 function take(got) {
-  const first = !version, edge = both.getBoundingClientRect().top, at = first ? -1 : [...rows()].findIndex((row) => row.getBoundingClientRect().bottom > edge);
-  const line = at < 0 ? null : text.getLineHandle(at), was = at < 0 ? 0 : rows()[at].getBoundingClientRect().top;
+  const first = !version, stay = shown.hold();
   const old = text.getValue(), now = got.text, most = Math.min(old.length, now.length);
   let head = 0, tail = 0;
   while (head < most && old[head] === now[head]) head++;
@@ -39,8 +37,7 @@ function take(got) {
   if (first) { text.clearHistory(); text.setCursor(0, 0); }
   version = got.version; $("clash").replaceChildren(); tell("Saved");
   shown.now();
-  const there = line && text.getLineNumber(line);
-  if (Number.isInteger(there)) both.scrollTop += rows()[there].getBoundingClientRect().top - was;
+  if (!first) stay();
 }
 const button = (words, onclick) => Object.assign(document.createElement("button"), { textContent: words, onclick });
 function ask(why) {
@@ -49,7 +46,7 @@ function ask(why) {
   $("clash").replaceChildren(...(why === "gone" ? ["The file is gone from the disk. ", keep("Write it again")] : ["Someone changed the file meanwhile. ", keep("Keep mine"), " ", leave]));
 }
 host.on((got) => {
-  if (got.path) { $("path").textContent = got.path; document.title = got.path.split(/[\\/]/).at(-1); folder = got.folder; }
+  if (got.path) { $("path").firstChild.textContent = got.path; document.title = got.path.split(/[\\/]/).at(-1); folder = got.folder; }
   if (got.text !== undefined && typed <= saved) take(got); // else both changed it: the question comes when saving
   if (got.saved !== undefined) { saved = Math.max(saved, got.saved); if (typed <= saved) tell("Saved"); }
   if (got.clash) ask(got.clash);
@@ -58,10 +55,23 @@ host.on((got) => {
   if (got.do) commands[got.do]();
 });
 
+// ---- both sides, or one alone
+
+let back = null;                 // where to go back once the search is over
+function look(view) {
+  back = null;
+  shown.look(view);
+  for (const one of $("views").children) one.setAttribute("aria-pressed", one.dataset.view === view);
+  if (view === "page") both.focus(); // the keys scroll it
+}
+$("views").addEventListener("mousedown", (event) => event.preventDefault()); // one goes on writing
+$("views").addEventListener("click", ({ target }) => { if (target.dataset.view) look(target.dataset.view); });
+
 // ---- find, and the keys
 
 const find = $("find");
 function seek(step) {            // 0: from the cursor, 1: the next one, -1: the one before
+  if (shown.view === "page") { look("both"); back = "page"; } // it looks in the text
   const found = find.value ? [...text.getValue().matchAll(new RegExp(find.value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"))].map((one) => one.index) : [];
   const here = text.indexFromPos(text.getCursor("from")), i = step < 0 ? found.findLastIndex((at) => at < here) : found.findIndex((at) => at > here || (!step && at === here));
   const which = i >= 0 ? i : step < 0 ? found.length - 1 : 0; // past the end: from the other one
@@ -72,11 +82,12 @@ function seek(step) {            // 0: from the cursor, 1: the next one, -1: the
   const y = text.charCoords(from, "window").top;
   if (y < view.top + 40 || y > view.bottom - 60) both.scrollTop += y - view.top - view.height / 3;
 }
-const shut = () => { $("seek").hidden = true; text.focus(); };
+const shut = () => { $("seek").hidden = true; text.focus(); if (back) look(back); };
 const commands = {
-  undo: () => text.undo(), redo: () => text.redo(), selectAll: () => { text.focus(); text.execCommand("selectAll"); },
+  undo: () => text.undo(), redo: () => text.redo(), selectAll: () => { if (shown.view === "page") getSelection().selectAllChildren($("page")); else { text.focus(); text.execCommand("selectAll"); } },
   find: () => { $("seek").hidden = false; find.focus(); find.select(); seek(0); }, next: () => seek(1), previous: () => seek(-1),
   save: () => host.send({ save: true }),
+  text: () => look("text"), both: () => look("both"), page: () => look("page"),
 };
 find.addEventListener("input", () => seek(0));
 find.addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); seek(event.shiftKey ? -1 : 1); } if (event.key === "Escape") { event.preventDefault(); shut(); } });

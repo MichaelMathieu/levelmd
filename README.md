@@ -24,6 +24,7 @@ A `.md` file opens in levelmd: from the explorer, or by a click on a link to it,
 
 ## Good to know
 
+- **One side alone**: choose *Text*, *Both* or *Page* at the top right. In the program they are in the *View* menu too: Cmd+1, 2 and 3. You stay where you were in the file. A file opens with both.
 - **Saving** is by itself, about half a second after you stop typing, and when a window closes.
 - **When something else changes the file** (an agent, git), the page follows at once, without moving what you are reading. If you both changed it, nothing is written over: you choose *Keep mine* or *Take theirs*.
 - **HTML inside a file** is shown as text, except `br`, `kbd`, `sub`, `sup` and `del`. Pictures of your disk show; pictures from the web are not loaded.

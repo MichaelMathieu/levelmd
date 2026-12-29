@@ -76,7 +76,10 @@ function menu() {
       line, { role: "cut" }, { role: "copy" }, { role: "paste" }, { label: "Select All", accelerator: "CmdOrCtrl+A", click: send("selectAll") },
       line, { label: "Find…", accelerator: "CmdOrCtrl+F", click: send("find") }, { label: "Find Next", accelerator: "CmdOrCtrl+G", click: send("next") }, { label: "Find Previous", accelerator: "Shift+CmdOrCtrl+G", click: send("previous") },
     ] },
-    { label: "View", submenu: [{ role: "resetZoom" }, { role: "zoomIn" }, { role: "zoomOut" }, line, { role: "togglefullscreen" }] },
+    { label: "View", submenu: [
+      { label: "Text Alone", accelerator: "CmdOrCtrl+1", click: send("text") }, { label: "Text and Page", accelerator: "CmdOrCtrl+2", click: send("both") }, { label: "Page Alone", accelerator: "CmdOrCtrl+3", click: send("page") },
+      line, { role: "resetZoom" }, { role: "zoomIn" }, { role: "zoomOut" }, line, { role: "togglefullscreen" },
+    ] },
     { role: "windowMenu" },
   ]);
 }

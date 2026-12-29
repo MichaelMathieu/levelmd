@@ -44,8 +44,10 @@ class Web:
         self.server = subprocess.Popen([TUNNEL, "serve-web", "--port", "8151", "--without-connection-token", "--accept-server-license-terms", "--disable-telemetry", "--server-data-dir", tmp / "data"], env=self.env, stdout=self.log, stderr=self.log, start_new_session=True)
         self.browser = play.chromium.launch_persistent_context(tmp / "profile", channel="chrome", headless=True, viewport={"width": 1500, "height": 950}, color_scheme="dark")
         self.page: Page = self.browser.new_page()
+
+    def install(self, tmp: pathlib.Path) -> None:
         self.until(self.answers, "the server", 100)
-        code = next(HOME.glob(".vscode/cli/serve-web/*/bin/code-server"))
+        code = self.until(lambda: next(HOME.glob(".vscode/cli/serve-web/*/bin/code-server"), None), "its files, the first time", 60)  # it may answer before they are all there
         subprocess.run([code, "--server-data-dir", tmp / "data", "--accept-server-license-terms", "--force", "--install-extension", ROOT / "build/levelmd.vsix", "--install-extension", tmp / "like-claude.vsix"], env=self.env, check=True, capture_output=True)
 
     def answers(self) -> bool:
@@ -103,6 +105,7 @@ def main() -> None:
         it = None
         try:
             it = Web(play, pathlib.Path(tmp).resolve())
+            it.install(pathlib.Path(tmp).resolve())
             page, name = it.page, "docs/page.md"
             page.goto(f"http://127.0.0.1:8151/?folder={it.folder}")
             page.wait_for_selector(".monaco-workbench", timeout=40000)
@@ -123,6 +126,11 @@ def main() -> None:
             said("the picture shows, no script of the file runs", frame.evaluate("[document.images.length, document.images[0].naturalWidth, globalThis.hacked ?? 0]"), [1, 120, 0])
             if len(sys.argv) > 1:
                 page.screenshot(path=str(pathlib.Path(sys.argv[1]) / "vscode.png"))
+            shown = []
+            for view in ("Page", "Text", "Both"):
+                frame.click(f"#views >> text={view}")
+                shown.append(frame.evaluate(check.SHOWN)[:3])
+            said("one side alone, or both again, level", [*shown, frame.evaluate(check.LEVEL) < 1.5], [["Page", False, True], ["Text", True, False], ["Both", True, True], True])
 
             frame.evaluate("debug.text.focus(); debug.text.setCursor(debug.text.lineCount(), 0)")
             page.keyboard.type("Typed hère.")

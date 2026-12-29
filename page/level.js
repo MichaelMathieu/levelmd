@@ -60,11 +60,13 @@ export function sides({ text, source, page, both, picture, goes }) {
     node.style.height = `${height}px`;
     mark.left = text.addLineWidget(line, node, { above: true, height, tall: height });
   }
+  const stand = ({ element, mark }) => element.getBoundingClientRect().top + mark.right + inside(element); // the height of its text on the screen, without what was added
   function level() {
+    if (view !== "both") return; // a side alone has nothing to be level with
     const cursor = text.getCursor().line, seen = () => written()[cursor]?.getBoundingClientRect().top ?? 0, was = seen(), typing = text.hasFocus();
     text.operation(() => { for (const { line, mark } of pairs) if (mark.left && mark.left.line !== text.getLineHandle(line)) gap(line, mark, 0); }); // its line was replaced by another
     for (let look = 0; look < 4; look++) { // what is added is not exactly what moves (the browser rounds): one looks again
-      const rows = written(), tops = pairs.map(({ line, element, mark }) => element.getBoundingClientRect().top + mark.right + inside(element) - (rows[line]?.getBoundingClientRect().top ?? 0));
+      const rows = written(), tops = pairs.map((pair) => stand(pair) - (rows[pair.line]?.getBoundingClientRect().top ?? 0));
       let ahead = 0, changed = false; // how much lower the page's side is by what was just added above, less the text's
       text.operation(() => pairs.forEach(({ line, element, mark }, i) => {
         const apart = Math.round(tops[i] + ahead);
@@ -82,11 +84,39 @@ export function sides({ text, source, page, both, picture, goes }) {
   function pad(element, by) { for (const e of element.tagName === "TR" ? element.children : [element]) e.style.paddingTop = by ? `${by + (element.tagName === "TR" ? 5 : 0)}px` : ""; }
   const inside = (element) => (element.className === "block" ? parseFloat(getComputedStyle(element.firstElementChild ?? element).marginTop) || 0 : 0); // a title's own space stays above it
 
+  // Both sides, or one alone.
+  let view = "both"; // or "text", or "page"
+  function stands() { // [line, its height on the screen], on a side that shows
+    const box = (view === "page" ? page : source).getBoundingClientRect();
+    return [[0, box.top], ...(view === "page" ? pairs.map((pair) => [pair.line, stand(pair)]) : Array.from(written(), (row, line) => [line, row.getBoundingClientRect().top])), [text.lineCount(), box.bottom]];
+  }
+  function read(list, from, what) { // from a line (0) its height, or from a height (1) its line; between two of them, in proportion
+    const past = list.findIndex((one) => one[from] > what), i = past < 0 ? list.length - 1 : Math.max(past, 1), a = list[i - 1], b = list[i], to = 1 - from;
+    return a[to] + ((what - a[from]) * (b[to] - a[to])) / (b[from] - a[from] || 1);
+  }
+  /** Remembers what one sees: the line being written, or else the first one in view. What it gives puts that line back at its height, after a change. */
+  function hold() {
+    const { top, bottom } = both.getBoundingClientRect(), list = stands(), writing = view !== "page" && text.hasFocus() ? [list[text.getCursor().line + 1]] : [];
+    const height = [...writing, ...list.slice(1, -1)].find(([, y]) => y >= top && y < bottom)?.[1] ?? top, at = read(list, 1, height);
+    const line = Math.max(0, Math.min(Math.floor(at), text.lineCount() - 1)), handle = text.getLineHandle(line);
+    return () => { const now = text.getLineNumber(handle); if (now !== null) both.scrollTop += read(stands(), 0, now + at - line) - height; };
+  }
+  function look(which) {
+    if (which === view) return;
+    render(); // with what was just typed
+    const stay = hold();
+    text.operation(() => { for (const { line, element, mark } of pairs) { gap(line, mark, 0); if (mark.right) { mark.right = 0; pad(element, 0); } } });
+    both.dataset.view = view = which;
+    if (view !== "page") text.refresh(); // its lines are wider or narrower; and CodeMirror draws none while it is hidden
+    level();
+    stay();
+  }
+
   let drawing = 0;
   const now = (afresh = false) => { render(afresh); level(); };
   const soon = () => { if (!drawing) drawing = requestAnimationFrame(() => { drawing = 0; now(); }); };
   new ResizeObserver(() => { if (!drawing) level(); }).observe(both);
   page.addEventListener("load", () => { if (!drawing) level(); }, true); // a picture has come: it takes its height
   page.addEventListener("error", ({ target }) => { if (target.tagName === "IMG") { target.replaceWith(`[${target.alt || "no picture"}]`); if (!drawing) level(); } }, true); // or there is none: its words do
-  return { now, soon, get pairs() { return pairs; } };
+  return { now, soon, hold, look, get view() { return view; }, get pairs() { return pairs; } };
 }
