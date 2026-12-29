@@ -17,6 +17,7 @@ Read `README.md` first. This repository is **public**: nothing private in it, no
 - On 3000 lines the two sides are up to 3.4 px apart; the 1.5 px of the checks is on short files. Not looked into.
 - `marked` reads a long text very slowly in Apple's engine (681 ms for 3000 lines, 4 ms in Chrome). It matters only if a version is made on the system's own engine.
 - Every text shown has a `version`, and the page says which one it typed in: otherwise a change from the disk that crosses a key on its way would be written over.
+- A change from the disk goes in piece by piece (`pieces.js`): put in as one piece, from the first difference to the last, it carried the cursor to its end, and what was typed next landed there.
 - The page holds no text the program does not know: a VS Code tab disappears without a word, so what was typed must already be on the other side.
 - `window.close()` in the page skips the window's `close` event: `closed` saves too.
 - VS Code hears the keys of a page after it: `page.js` stops those it used, or an undo would count twice.

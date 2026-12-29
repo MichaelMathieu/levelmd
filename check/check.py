@@ -72,6 +72,15 @@ MOVED = """() => { const both = document.getElementById('both'), edge = both.get
   for (const part of [.1, .3, .5, .7]) { const i = Math.floor(debug.pairs.length * part); both.scrollTop += at(debug.pairs[i]) - edge - 5; const was = at(debug.pairs[i]);
     for (const view of ['text', 'both', 'page', 'both', 'page', 'text', 'both']) { debug.commands[view](); worst = Math.max(worst, Math.abs(at(debug.pairs[i]) - was)); } }
   return worst; }"""
+# What differs between two texts, piece by piece, on made-up pairs of them: how many of the second ones do not come out right.
+PIECES = """async () => { const { pieces } = await import('./pieces.js'); let n = 12345, wrong = 0; const any = (most) => { n = (n * 1103515245 + 12345) % 2147483648; return Math.floor(n / 65536) % most; };
+  const some = () => ['', '- one', '- two', 'word ' + any(12), 'a longer line ' + any(400), 'é\\u2028 \\u{1F600} ' + any(5), '```'][any(7)];
+  for (let round = 0; round < 5000; round++) { const is = Array.from({ length: any(14) }, some), old = is.join('\\n') + (any(2) ? '\\n' : '');
+    for (let e = any(5); e >= 0; e--) { const at = any(is.length + 1); [() => is.splice(at, 0, some(), some()), () => is.splice(at, any(4)), () => { if (is[at]) is[at] = is[at].slice(0, any(5)) + some(); }, () => is.push(...is.splice(at, 2))][any(4)](); }
+    const now = is.join('\\n') + (any(2) ? '\\n' : ''); let made = old;
+    for (const [from, to, words] of pieces(old, now)) made = made.slice(0, from) + words + made.slice(to);
+    if (made !== now) wrong++; }
+  return wrong; }"""
 # The text as it is drawn, line by line, is the text.
 WRITTEN = "[...document.querySelectorAll('#source pre.CodeMirror-line')].map((row) => row.textContent.replace(/\\u200b/g, '')).join('\\n') === debug.text.getValue()"
 SAVED = "document.getElementById('saved').textContent === 'Saved'"
@@ -263,6 +272,19 @@ def long(it: Levelmd, _) -> None:
     it.expect("the next ones, around the end, and back", page.evaluate("[document.getElementById('count').textContent, debug.text.getSelection()]"), ["2 of 2", "part 200"])
     page.keyboard.press("Escape")
     it.expect("Escape goes back to the text", page.evaluate("[document.getElementById('seek').hidden, debug.text.hasFocus()]"), [True, True])
+
+    page.evaluate("(() => { const line = debug.text.getValue().split('\\n').findIndex((words) => words.startsWith('Some words for part 185')); debug.text.setCursor(line, 4); debug.text.scrollIntoView({ line, ch: 0 }, 300); })()")
+    here = "(() => { const c = debug.text.getCursor(); return [debug.text.getLine(c.line), c.ch, Math.round(debug.text.charCoords(c, 'window').top)]; })()"
+    before, text = page.evaluate(here), it.disk("long.md")
+    (it.folder / "long.md").write_text("Above.\n\nAnd above.\n\n" + text + "\nBelow.\n")
+    it.shows(page, "debug.text.getValue().endsWith('Below.\\n') && " + SAVED)
+    after = page.evaluate(here)
+    it.expect("someone else's changes, above and below, move neither the cursor nor what one sees", [after[:2], abs(after[2] - before[2]) <= 2], [before[:2], True])
+    page.keyboard.type("Here")
+    it.expect("and what is typed next goes there", page.evaluate(here)[:2], [before[0][:4] + "Here" + before[0][4:], 8])
+    page.evaluate("debug.commands.undo(); debug.commands.undo()")
+    it.expect("one undo takes back all of theirs", page.evaluate("debug.text.getValue()") == text)
+    it.expect("5000 made-up changes are found piece by piece", page.evaluate(PIECES), 0)
 
     (it.folder / "docs/fuzz.md").write_text(SAMPLE * 3)
     page = it.open("docs/fuzz.md")

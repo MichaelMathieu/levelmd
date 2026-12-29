@@ -94,12 +94,13 @@ export function sides({ text, source, page, both, picture, goes }) {
     const past = list.findIndex((one) => one[from] > what), i = past < 0 ? list.length - 1 : Math.max(past, 1), a = list[i - 1], b = list[i], to = 1 - from;
     return a[to] + ((what - a[from]) * (b[to] - a[to])) / (b[from] - a[from] || 1);
   }
-  /** Remembers what one sees: the line being written, or else the first one in view. What it gives puts that line back at its height, after a change. */
+  /** Remembers what one sees: the line being written, then those in view from the top. What it gives puts the first of them that is still there back at its height, after a change. */
   function hold() {
     const { top, bottom } = both.getBoundingClientRect(), list = stands(), writing = view !== "page" && text.hasFocus() ? [list[text.getCursor().line + 1]] : [];
-    const height = [...writing, ...list.slice(1, -1)].find(([, y]) => y >= top && y < bottom)?.[1] ?? top, at = read(list, 1, height);
-    const line = Math.max(0, Math.min(Math.floor(at), text.lineCount() - 1)), handle = text.getLineHandle(line);
-    return () => { const now = text.getLineNumber(handle); if (now !== null) both.scrollTop += read(stands(), 0, now + at - line) - height; };
+    const seen = [...writing, ...list.slice(1, -1)].filter(([, height]) => height >= top && height < bottom);
+    if (!seen.length) seen.push([Math.max(0, read(list, 1, top)), top]); // one long paragraph fills the view
+    const held = seen.map(([at, height]) => { const line = Math.min(Math.floor(at), text.lineCount() - 1); return { handle: text.getLineHandle(line), past: at - line, height }; });
+    return () => { const one = held.find(({ handle }) => text.getLineNumber(handle) !== null); if (one) both.scrollTop += read(stands(), 0, text.getLineNumber(one.handle) + one.past) - one.height; };
   }
   function look(which) {
     if (which === view) return;

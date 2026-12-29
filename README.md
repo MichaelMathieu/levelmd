@@ -26,7 +26,7 @@ A `.md` file opens in levelmd: from the explorer, or by a click on a link to it,
 
 - **One side alone**: choose *Text*, *Both* or *Page* at the top right. In the program they are in the *View* menu too: Cmd+1, 2 and 3. You stay where you were in the file. A file opens with both.
 - **Saving** is by itself, about half a second after you stop typing, and when a window closes.
-- **When something else changes the file** (an agent, git), the page follows at once, without moving what you are reading. If you both changed it, nothing is written over: you choose *Keep mine* or *Take theirs*.
+- **When something else changes the file** (an agent, git), the page follows at once, without moving your cursor or what you are reading. If you both changed it, nothing is written over: you choose *Keep mine* or *Take theirs*.
 - **HTML inside a file** is shown as text, except `br`, `kbd`, `sub`, `sup` and `del`. Pictures of your disk show; pictures from the web are not loaded.
 - **Not there yet**: Linux and Windows, Mermaid diagrams, footnotes, front matter, spell-check.
 
@@ -34,7 +34,7 @@ A `.md` file opens in levelmd: from the explorer, or by a click on a link to it,
 
 | File | What it does |
 |---|---|
-| `page/` | the page: `page.js` the text and the keys, `level.js` Markdown to page and the two sides kept level |
+| `page/` | the page: `page.js` the text and the keys, `level.js` Markdown to page and the two sides kept level, `pieces.js` what someone else changed |
 | `keep.js` | a file kept in step with the disk: reading, saving, and the question when both changed |
 | `app/` | the program: [Electron](https://www.electronjs.org), one window for each file |
 | `vscode/` | the extension |

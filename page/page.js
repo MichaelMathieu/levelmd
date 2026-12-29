@@ -1,6 +1,7 @@
 // The page: one file's text and what it makes, side by side. The program around it keeps the file (keep.js); they talk through `host`.
 
 import { sides } from "./level.js";
+import { pieces } from "./pieces.js";
 
 const $ = (id) => document.getElementById(id), both = $("both");
 const tell = (words) => { $("saved").textContent = words; };
@@ -26,14 +27,10 @@ text.on("change", (_, change) => {
   host.send({ typed: { text: text.getValue(), version, count: typed } });
   shown.soon();
 });
-/** The file's text. Only what differs is put in: the cursor, and what is on the screen, stay where they are. */
+/** The file's text. Only the pieces that differ are put in: the cursor, and what is on the screen, stay where they are. */
 function take(got) {
   const first = !version, stay = shown.hold();
-  const old = text.getValue(), now = got.text, most = Math.min(old.length, now.length);
-  let head = 0, tail = 0;
-  while (head < most && old[head] === now[head]) head++;
-  while (tail < most - head && old[old.length - 1 - tail] === now[now.length - 1 - tail]) tail++;
-  if (old !== now) text.replaceRange(now.slice(head, now.length - tail), text.posFromIndex(head), text.posFromIndex(old.length - tail), "theirs");
+  text.operation(() => { for (const [from, to, words] of pieces(text.getValue(), got.text)) text.replaceRange(words, text.posFromIndex(from), text.posFromIndex(to), "theirs"); });
   if (first) { text.clearHistory(); text.setCursor(0, 0); }
   version = got.version; $("clash").replaceChildren(); tell("Saved");
   shown.now();
